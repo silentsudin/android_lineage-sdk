@@ -71,6 +71,16 @@ public class ChargingControlController extends LineageHealthFeature {
     private boolean mIsPowerConnected;
     private boolean mIsControlCancelledOnce;
 
+    /** The lowest limit the settings provider accepts: it throws for anything lower. */
+    private static final int MIN_STORED_LIMIT = 70;
+    private static final int NO_TEMPORARY_LIMIT = -1;
+
+    /**
+     * A limit below {@link #MIN_STORED_LIMIT}, used in place of the stored one until the next
+     * {@link #setLimit} or restart.
+     */
+    private volatile int mTemporaryLimit = NO_TEMPORARY_LIMIT;
+
     // Current selected provider
     private ChargingControlProvider mCurrentProvider;
     private Deadline mDeadline;
@@ -216,6 +226,11 @@ public class ChargingControlController extends LineageHealthFeature {
     }
 
     public int getLimit() {
+        final int temporaryLimit = mTemporaryLimit;
+        if (temporaryLimit != NO_TEMPORARY_LIMIT) {
+            return temporaryLimit;
+        }
+
         return LineageSettings.System.getInt(mContentResolver,
                 LineageSettings.System.CHARGING_CONTROL_LIMIT,
                 mDefaultLimit);
@@ -226,7 +241,19 @@ public class ChargingControlController extends LineageHealthFeature {
             return false;
         }
 
+        if (limit < MIN_STORED_LIMIT) {
+            mTemporaryLimit = limit;
+            mHandler.post(this::handleSettingChange);
+            return true;
+        }
+
+        final boolean hadTemporaryLimit = mTemporaryLimit != NO_TEMPORARY_LIMIT;
+        mTemporaryLimit = NO_TEMPORARY_LIMIT;
         putInt(LineageSettings.System.CHARGING_CONTROL_LIMIT, limit);
+        if (hadTemporaryLimit) {
+            // The stored limit may be the same as before, and then nothing else notices.
+            mHandler.post(this::handleSettingChange);
+        }
         return true;
     }
 
